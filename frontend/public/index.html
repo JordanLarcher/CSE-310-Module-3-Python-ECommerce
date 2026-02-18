@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MicroStore - E-Commerce</title>
+    <!-- Tailwind CSS (CDN para desarrollo rápido) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Iconos Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        /* Animaciones simples */
+        .fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        
+        /* Animación para notificaciones */
+        .toast-enter { transform: translateY(100%); opacity: 0; }
+        .toast-enter-active { transform: translateY(0); opacity: 1; transition: all 300ms ease-out; }
+        .toast-exit { transform: translateY(0); opacity: 1; }
+        .toast-exit-active { transform: translateY(100%); opacity: 0; transition: all 300ms ease-in; }
+    </style>
+</head>
+<body class="bg-gray-50 text-slate-900 font-sans min-h-screen flex flex-col">
+
+    <!-- Navbar -->
+    <nav class="bg-slate-900 text-white sticky top-0 z-50 shadow-lg">
+        <div class="container mx-auto px-4 py-3 flex justify-between items-center">
+            <!-- Logo -->
+            <a href="#" onclick="App.router('home')" class="flex items-center gap-2 font-bold text-xl text-blue-400 hover:text-blue-300 transition cursor-pointer">
+                <i data-lucide="server"></i>
+                MicroStore
+            </a>
+
+            <!-- Search Bar (Desktop) -->
+            <div class="hidden md:flex flex-1 mx-8 relative">
+                <input type="text" id="global-search" placeholder="Buscar productos..." 
+                       class="w-full bg-slate-800 border border-slate-700 text-white rounded-full py-2 px-10 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <i data-lucide="search" class="absolute left-3 top-2.5 text-slate-400 w-4 h-4"></i>
+            </div>
+
+            <!-- Menu -->
+            <div class="flex items-center gap-4" id="nav-menu">
+                <!-- Se llena dinámicamente con JS -->
+            </div>
+        </div>
+    </nav>
+
+    <!-- Notificaciones (Toast) -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Contenido Principal -->
+    <main id="app" class="flex-grow container mx-auto px-4 py-8 fade-in">
+        <!-- Las vistas se inyectan aquí -->
+        <div class="flex justify-center p-10">
+            <div class="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600"></div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-slate-900 text-slate-400 py-6 mt-auto">
+        <div class="container mx-auto text-center text-sm">
+            &copy; 2026 MicroStore Architecture. Powered by FastAPI & Kafka.
+        </div>
+    </footer>
+
+    <!-- Lógica de la App (Integrada para evitar errores de carga) -->
+    <script>
+        const API_URL = "http://localhost:8000"; // Apunta al Gateway Service
+
+        // Definimos App en el objeto window explícitamente
+        window.App = {
+            state: {
+                user: null,
+                token: localStorage.getItem('token') || null,
+                cart: [],
+                products: [],
+                orders: JSON.parse(localStorage.getItem('local_orders')) || [] 
+            },
+
+            async init() {
+                // Verificar token al inicio
+                if (this.state.token) {
+                    await this.verifyToken();
+                } else {
+                    // Datos Mock para demostración si no hay backend corriendo
+                    // Comenta esto si tienes el backend real corriendo
+                    if(this.state.products.length === 0) {
+                        this.state.products = [
+                            { id: 1, name: "Teclado Mecánico RGB", price: 120, description: "Switches Cherry MX Blue, chasis de aluminio." },
+                            { id: 2, name: "Monitor 4K 27''", price: 350, description: "Panel IPS, 144Hz, HDR10." },
+                            { id: 3, name: "Mouse Inalámbrico", price: 60, description: "Sensor óptico 20k DPI, latencia ultra baja." },
+                            { id: 4, name: "Headset 7.1", price: 90, description: "Sonido envolvente, micrófono con cancelación de ruido." }
+                        ];
+                    }
+                }
+                
+                this.renderNav();
+                this.router('home');
+                
+                // Asegurar que los iconos se rendericen
+                if (window.lucide) window.lucide.createIcons();
+            },
+
+            // --- AUTENTICACIÓN ---
+
+            async verifyToken() {
+                try {
+                    const payload = JSON.parse(atob(this.state.token.split('.')[1]));
+                    this.state.user = { email: payload.sub, role: payload.role, id: payload.id };
+                } catch (e) {
+                    console.error("Token inválido", e);
+                    this.logout();
+                }
+            },
+
+            async login(email, password) {
+                try {
+                    // Intento de conexión real
+                    try {
+                        const res = await fetch(`${API_URL}/auth/login`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ email, password })
+                        });
+                        if (!res.ok) throw new Error('Credenciales inválidas');
+                        const data = await res.json();
+                        this.state.token = data.access_token;
+                        localStorage.setItem('token', data.access_token);
+                        await this.verifyToken();
+                    } catch (netError) {
+                        // Fallback Simulado para Demo UI (Si el backend no está corriendo)
+                        console.warn("Backend no detectado, usando modo simulación local");
+                        const mockToken = btoa(JSON.stringify({ sub: email, role: 'buyer', id: 1 }));
+                        this.state.token = `mock.${mockToken}.mock`;
+                        localStorage.setItem('token', this.state.token);
+                        this.state.user = { email, role: 'buyer', id: 1 };
+                    }
+                    
+                    this.showToast('Bienvenido de nuevo', 'success');
+                    this.renderNav();
+                    this.router('home');
+                } catch (err) {
+                    this.showToast(err.message, 'error');
+                }
+            },
+
+            async register(email, password, role = 'buyer') {
+                try {
+                    // Intento de registro real
+                    try {
+                        const res = await fetch(`${API_URL}/auth/register`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ email, password, role })
+                        });
+                        if (!res.ok) throw new Error('Error en registro');
+                    } catch (netError) {
+                        console.warn("Backend no detectado, simulando registro");
+                        // Simulación exitosa
+                    }
+                    
+                    // Auto login tras registro
+                    await this.login(email, password);
+                } catch (err) {
+                    this.showToast(err.message, 'error');
+                }
+            },
+
+            logout() {
+                this.state.user = null;
+                this.state.token = null;
+                this.state.cart = [];
+                localStorage.removeItem('token');
+                this.renderNav();
+                this.router('login');
+                this.showToast('Sesión cerrada', 'info');
+            },
+
+            // --- CATÁLOGO & CARRITO ---
+
+            async fetchProducts() {
+                try {
+                    const res = await fetch(`${API_URL}/products`);
+                    if(res.ok) {
+                        this.state.products = await res.json();
+                    }
+                } catch (err) {
+                    console.log("Usando productos cacheados/mock (Backend offline)");
+                }
+                return this.state.products;
+            },
+
+            async addToCart(product) {
+                if (!this.state.user) {
+                    this.showToast('⚠️ Debes iniciar sesión para comprar', 'error');
+                    this.router('login');
+                    return;
+                }
+
+                try {
+                    // Intento real
+                    const res = await fetch(`${API_URL}/cart`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${this.state.token}`
+                        },
+                        body: JSON.stringify({
+                            product_id: product.id,
+                            name: product.name,
+                            price: product.price,
+                            qty: 1
+                        })
+                    });
+                    
+                    // Lógica local para feedback inmediato (Optimistic UI)
+                    const existing = this.state.cart.find(p => p.id === product.id);
+                    if(existing) existing.qty++;
+                    else this.state.cart.push({...product, qty: 1});
+
+                    this.showToast(`${product.name} añadido al carrito`, 'success');
+                    this.renderNav(); // Actualizar contador si existiera
+                    
+                } catch (err) {
+                    this.showToast('Error al añadir al carrito', 'error');
+                }
+            },
+
+            async fetchCart() {
+                if (!this.state.token) return [];
+                try {
+                    const res = await fetch(`${API_URL}/cart`, {
+                        headers: { 'Authorization': `Bearer ${this.state.token}` }
+                    });
+                    if(res.ok) {
+                        const data = await res.json();
+                        this.state.cart = data;
+                    }
+                } catch(e) { console.log("Backend offline, usando carrito local"); }
+                return this.state.cart;
+            },
+
+            async checkout() {
+                if(this.state.cart.length === 0) return;
+
+                try {
+                    await fetch(`${API_URL}/cart/checkout`, {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${this.state.token}` }
+                    });
+                } catch(e) { console.log("Simulando checkout"); }
+                
+                const newOrder = {
+                    id: Date.now(),
+                    date: new Date().toLocaleString(),
+                    total: this.state.cart.reduce((sum, item) => sum + (item.price * (item.qty || 1)), 0),
+                    items: [...this.state.cart],
+                    status: 'Procesando (Enviado a Kafka)'
+                };
+                
+                this.state.orders.push(newOrder);
+                localStorage.setItem('local_orders', JSON.stringify(this.state.orders));
+
+                this.state.cart = [];
+                this.showToast('¡Pedido realizado con éxito!', 'success');
+                this.router('orders');
+            },
+
+            // --- UI RENDERING & ROUTING ---
+
+            renderNav() {
+                const menu = document.getElementById('nav-menu');
+                const cartCount = this.state.cart.reduce((acc, item) => acc + (item.qty || 1), 0);
+                
+                if (this.state.user) {
+                    menu.innerHTML = `
+                        <button onclick="App.router('home')" class="text-slate-300 hover:text-white transition">Catálogo</button>
+                        <button onclick="App.router('orders')" class="text-slate-300 hover:text-white transition">Mis Pedidos</button>
+                        <button onclick="App.router('cart')" class="relative text-slate-300 hover:text-white transition p-2">
+                            <i data-lucide="shopping-cart" class="w-6 h-6"></i>
+                            ${cartCount > 0 ? `<span class="absolute top-0 right-0 bg-red-500 text-white text-[10px] w-4 h-4 flex items-center justify-center rounded-full">${cartCount}</span>` : ''}
+                        </button>
+                        <div class="h-6 w-px bg-slate-700 mx-2 hidden md:block"></div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-sm text-blue-400 font-medium hidden md:block">${this.state.user.email}</span>
+                            <button onclick="App.logout()" class="text-red-400 hover:text-red-300 transition" title="Salir">
+                                <i data-lucide="log-out" class="w-5 h-5"></i>
+                            </button>
+                        </div>
+                    `;
+                } else {
+                    menu.innerHTML = `
+                        <button onclick="App.router('home')" class="text-slate-300 hover:text-white transition hidden md:block">Catálogo</button>
+                        <button onclick="App.router('login')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition shadow-md shadow-blue-500/20">
+                            Ingresar
+                        </button>
+                        <button onclick="App.router('register')" class="border border-slate-600 text-slate-300 hover:text-white hover:border-slate-500 px-4 py-2 rounded-lg text-sm font-medium transition hidden md:block">
+                            Registro
+                        </button>
+                    `;
+                }
+                if(window.lucide) window.lucide.createIcons();
+            },
+
+            async router(route) {
+                const app = document.getElementById('app');
+                // Spinner de carga
+                app.innerHTML = '<div class="flex justify-center p-20"><div class="animate-spin rounded-full h-12 w-12 border-4 border-slate-200 border-t-blue-600"></div></div>';
+
+                // Listener de búsqueda
+                const searchInput = document.getElementById('global-search');
+                if(searchInput) {
+                    searchInput.onkeyup = (e) => {
+                        if(route === 'home') this.views.home(e.target.value);
+                    };
+                }
+
+                // Pequeño delay artificial para suavidad en transiciones locales
+                await new Promise(r => setTimeout(r, 100));
+
+                switch (route) {
+                    case 'home':
+                        await this.fetchProducts();
+                        this.views.home();
+                        break;
+                    case 'login':
+                        this.views.login();
+                        break;
+                    case 'register':
+                        this.views.register();
+                        break;
+                    case 'cart':
+                        await this.fetchCart();
+                        this.views.cart();
+                        break;
+                    case 'orders':
+                        this.views.orders();
+                        break;
+                    default:
+                        this.views.home();
+                }
+                if(window.lucide) window.lucide.createIcons();
+                window.scrollTo(0, 0);
+            },
+
+            views: {
+                home(filterText = '') {
+                    const products = App.state.products.filter(p => 
+                        p.name.toLowerCase().includes(filterText.toLowerCase())
+                    );
+
+                    document.getElementById('app').innerHTML = `
+                        <div class="space-y-8 animate-fade-in">
+                            <div class="flex flex-col md:flex-row justify-between items-end gap-4 border-b border-slate-200 pb-6">
+                                <div>
+                                    <h1 class="text-3xl font-bold text-slate-800 tracking-tight">Catálogo de Productos</h1>
+                                    <p class="text-slate-500 mt-1">Hardware de alto rendimiento para desarrolladores.</p>
+                                </div>
+                                ${App.state.user?.role === 'seller' ? 
+                                    '<button class="bg-purple-600 text-white px-5 py-2.5 rounded-lg shadow-lg shadow-purple-500/30 hover:bg-purple-700 transition font-medium flex items-center gap-2"><i data-lucide="plus"></i> Añadir Producto</button>' 
+                                    : ''}
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8">
+                                ${products.map(p => `
+                                    <div class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden hover:shadow-xl hover:-translate-y-1 transition-all duration-300 group">
+                                        <div class="h-56 bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center relative overflow-hidden">
+                                            <i data-lucide="package" class="w-20 h-20 text-slate-300 group-hover:text-blue-400 group-hover:scale-110 transition duration-500"></i>
+                                            ${p.id < 5 ? '<span class="absolute top-3 left-3 bg-blue-100 text-blue-700 text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-wider">Destacado</span>' : ''}
+                                        </div>
+                                        <div class="p-6">
+                                            <div class="flex justify-between items-start mb-3">
+                                                <h3 class="font-bold text-lg text-slate-800 leading-tight group-hover:text-blue-600 transition">${p.name}</h3>
+                                                <span class="bg-slate-900 text-white text-sm font-bold px-3 py-1 rounded-full">$${p.price}</span>
+                                            </div>
+                                            <p class="text-slate-500 text-sm mb-6 line-clamp-2 h-10 leading-relaxed">${p.description}</p>
+                                            <button onclick='App.addToCart(${JSON.stringify(p).replace(/'/g, "&#39;")})' 
+                                                class="w-full bg-white border-2 border-slate-100 text-slate-700 hover:border-blue-600 hover:text-blue-600 py-2.5 rounded-xl font-bold transition flex items-center justify-center gap-2">
+                                                <i data-lucide="shopping-cart" class="w-4 h-4"></i>
+                                                Añadir
+                                            </button>
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                            ${products.length === 0 ? `
+                                <div class="text-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">
+                                    <i data-lucide="search-x" class="w-16 h-16 text-slate-300 mx-auto mb-4"></i>
+                                    <p class="text-slate-500 text-lg">No encontramos productos con ese nombre.</p>
+                                </div>
+                            ` : ''}
+                        </div>
+                    `;
+                },
+
+                login() {
+                    document.getElementById('app').innerHTML = `
+                        <div class="max-w-md mx-auto mt-10 bg-white p-10 rounded-2xl shadow-xl shadow-slate-200/50 border border-slate-100 animate-fade-in">
+                            <div class="text-center mb-8">
+                                <div class="bg-blue-50 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 text-blue-600">
+                                    <i data-lucide="user" class="w-8 h-8"></i>
+                                </div>
+                                <h2 class="text-2xl font-bold text-slate-800">Bienvenido de nuevo</h2>
+                                <p class="text-slate-500 text-sm mt-2">Ingresa tus credenciales para continuar</p>
+                            </div>
+                            <form onsubmit="event.preventDefault(); App.login(this.email.value, this.password.value)">
+                                <div class="mb-5">
+                                    <label class="block text-sm font-bold text-slate-700 mb-2">Email</label>
+                                    <div class="relative">
+                                        <i data-lucide="mail" class="absolute left-3 top-3 text-slate-400 w-5 h-5"></i>
+                                        <input type="email" name="email" class="w-full border border-slate-300 rounded-lg pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition" placeholder="nombre@ejemplo.com" required>
+                                    </div>
+                                </div>
+                                <div class="mb-8">
+                                    <label class="block text-sm font-bold text-slate-700 mb-2">Contraseña</label>
+                                    <div class="relative">
+                                        <i data-lucide="lock" class="absolute left-3 top-3 text-slate-400 w-5 h-5"></i>
+                                        <input type="password" name="password" class="w-full border border-slate-300 rounded-lg pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition" placeholder="••••••••" required>
+                                    </div>
+                                </div>
+                                <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl shadow-lg shadow-blue-500/30 transition transform active:scale-95">
+                                    Iniciar Sesión
+                                </button>
+                            </form>
+                            <p class="mt-6 text-center text-sm text-slate-500">
+                                ¿No tienes cuenta? <a href="#" onclick="App.router('register')" class="text-blue-600 font-bold hover:underline">Regístrate</a>
+                            </p>
+                        </div>
+                    `;
+                },
+
+                register() {
+                    document.getElementById('app').innerHTML = `
+                        <div class="max-w-md mx-auto mt-10 bg-white p-10 rounded-2xl shadow-xl shadow-slate-200/50 border border-slate-100 animate-fade-in">
+                            <div class="text-center mb-8">
+                                <h2 class="text-2xl font-bold text-slate-800">Crear Cuenta</h2>
+                                <p class="text-slate-500 text-sm mt-2">Únete a MicroStore hoy mismo</p>
+                            </div>
+                            <form onsubmit="event.preventDefault(); App.register(this.email.value, this.password.value, this.role.value)">
+                                <div class="mb-4">
+                                    <label class="block text-sm font-bold text-slate-700 mb-2">Email</label>
+                                    <input type="email" name="email" class="w-full border border-slate-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 outline-none transition" required>
+                                </div>
+                                <div class="mb-4">
+                                    <label class="block text-sm font-bold text-slate-700 mb-2">Contraseña</label>
+                                    <input type="password" name="password" class="w-full border border-slate-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 outline-none transition" required>
+                                </div>
+                                <div class="mb-8">
+                                    <label class="block text-sm font-bold text-slate-700 mb-2">Tipo de Cuenta</label>
+                                    <div class="relative">
+                                        <select name="role" class="w-full border border-slate-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 outline-none appearance-none bg-white">
+                                            <option value="buyer">Comprador</option>
+                                            <option value="seller">Vendedor</option>
+                                        </select>
+                                        <i data-lucide="chevron-down" class="absolute right-3 top-3 text-slate-400 w-4 h-4 pointer-events-none"></i>
+                                    </div>
+                                </div>
+                                <button type="submit" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 rounded-xl shadow-lg transition transform active:scale-95">
+                                    Registrarse
+                                </button>
+                            </form>
+                            <p class="mt-6 text-center text-sm text-slate-500">
+                                ¿Ya tienes cuenta? <a href="#" onclick="App.router('login')" class="text-blue-600 font-bold hover:underline">Inicia Sesión</a>
+                            </p>
+                        </div>
+                    `;
+                },
+
+                cart() {
+                    const cart = App.state.cart;
+                    const total = cart.reduce((sum, item) => sum + (item.price * (item.qty || 1)), 0);
+                    
+                    if (cart.length === 0) {
+                        document.getElementById('app').innerHTML = `
+                            <div class="text-center py-24 animate-fade-in">
+                                <div class="bg-slate-50 w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-6">
+                                    <i data-lucide="shopping-bag" class="w-10 h-10 text-slate-300"></i>
+                                </div>
+                                <h2 class="text-2xl font-bold text-slate-800 mb-2">Tu carrito está vacío</h2>
+                                <p class="text-slate-500 mb-8 max-w-sm mx-auto">Parece que aún no has añadido nada. Explora nuestro catálogo para encontrar lo que buscas.</p>
+                                <button onclick="App.router('home')" class="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 rounded-xl font-bold shadow-lg shadow-blue-500/20 transition">Explorar Productos</button>
+                            </div>
+                        `;
+                        return;
+                    }
+
+                    document.getElementById('app').innerHTML = `
+                        <div class="max-w-5xl mx-auto animate-fade-in">
+                            <h2 class="text-2xl font-bold mb-8 text-slate-800 flex items-center gap-3">
+                                <i data-lucide="shopping-cart" class="text-blue-600"></i> Carrito de Compras
+                            </h2>
+                            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                                <div class="lg:col-span-2 space-y-4">
+                                    ${cart.map((item, index) => `
+                                        <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-100 flex items-center justify-between">
+                                            <div class="flex items-center gap-5">
+                                                <div class="bg-slate-100 w-16 h-16 rounded-xl flex items-center justify-center shrink-0">
+                                                    <i data-lucide="package" class="text-slate-400"></i>
+                                                </div>
+                                                <div>
+                                                    <h3 class="font-bold text-slate-800 text-lg">${item.name}</h3>
+                                                    <p class="text-sm text-slate-500">$${item.price} x ${item.qty || 1}</p>
+                                                </div>
+                                            </div>
+                                            <div class="text-right">
+                                                <span class="block font-bold text-lg text-slate-900">$${(item.price * (item.qty || 1)).toFixed(2)}</span>
+                                                <button class="text-red-400 text-xs font-medium hover:text-red-600 mt-1">Eliminar</button>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                                <div class="lg:col-span-1">
+                                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 sticky top-24">
+                                        <h3 class="font-bold text-lg text-slate-800 mb-4">Resumen</h3>
+                                        <div class="flex justify-between mb-2 text-slate-600">
+                                            <span>Subtotal</span>
+                                            <span>$${total.toFixed(2)}</span>
+                                        </div>
+                                        <div class="flex justify-between mb-6 text-slate-600">
+                                            <span>Envío</span>
+                                            <span class="text-green-600 font-medium">Gratis</span>
+                                        </div>
+                                        <div class="border-t border-slate-100 pt-4 flex justify-between items-center mb-6">
+                                            <span class="font-bold text-xl text-slate-900">Total</span>
+                                            <span class="font-bold text-xl text-blue-600">$${total.toFixed(2)}</span>
+                                        </div>
+                                        <button onclick="App.checkout()" class="w-full bg-slate-900 hover:bg-slate-800 text-white py-3.5 rounded-xl font-bold shadow-lg transition flex justify-center gap-2">
+                                            Finalizar Pedido <i data-lucide="arrow-right" class="w-5 h-5"></i>
+                                        </button>
+                                        <p class="text-xs text-center text-slate-400 mt-4">
+                                            Procesado vía Kafka & Redis
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                },
+
+                orders() {
+                    const orders = App.state.orders;
+                    document.getElementById('app').innerHTML = `
+                        <div class="max-w-4xl mx-auto animate-fade-in">
+                            <h2 class="text-2xl font-bold mb-8 text-slate-800 flex items-center gap-3">
+                                <i data-lucide="history" class="text-purple-600"></i> Historial de Pedidos
+                            </h2>
+                            ${orders.length === 0 ? 
+                                `<div class="bg-white rounded-xl border border-slate-200 p-10 text-center">
+                                    <p class="text-slate-500">No has realizado pedidos aún.</p>
+                                    <button onclick="App.router('home')" class="mt-4 text-blue-600 font-bold hover:underline">Ir a comprar</button>
+                                </div>` : 
+                                `<div class="space-y-6">
+                                    ${orders.reverse().map(order => `
+                                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 transition hover:shadow-md">
+                                            <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+                                                <div class="flex items-center gap-4">
+                                                    <div class="bg-green-50 p-3 rounded-full text-green-600">
+                                                        <i data-lucide="check" class="w-5 h-5"></i>
+                                                    </div>
+                                                    <div>
+                                                        <span class="text-xs font-bold text-slate-500 uppercase tracking-wider block">Orden #${order.id}</span>
+                                                        <p class="text-sm font-medium text-slate-800">${order.date}</p>
+                                                    </div>
+                                                </div>
+                                                <div class="text-right">
+                                                    <span class="block font-bold text-2xl text-slate-900">$${order.total.toFixed(2)}</span>
+                                                    <span class="inline-flex items-center gap-1 text-xs font-bold px-2 py-1 rounded-full bg-blue-50 text-blue-700">
+                                                        <span class="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
+                                                        ${order.status}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <div class="bg-slate-50 rounded-xl p-4">
+                                                <p class="text-sm font-bold text-slate-700 mb-2">Artículos:</p>
+                                                <ul class="text-sm text-slate-600 space-y-1">
+                                                    ${order.items.map(i => `<li class="flex justify-between"><span>${i.qty || 1}x ${i.name}</span> <span>$${(i.price * (i.qty||1)).toFixed(2)}</span></li>`).join('')}
+                                                </ul>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>`
+                            }
+                        </div>
+                    `;
+                }
+            },
+
+            showToast(message, type = 'info') {
+                const container = document.getElementById('toast-container');
+                const toast = document.createElement('div');
+                
+                // Estilos según tipo
+                const bgClass = type === 'error' ? 'bg-red-500' : type === 'success' ? 'bg-emerald-500' : 'bg-slate-800';
+                
+                toast.className = `${bgClass} text-white px-6 py-4 rounded-xl shadow-xl shadow-slate-300/50 flex items-center gap-4 min-w-[300px] toast-enter pointer-events-auto cursor-pointer`;
+                
+                toast.innerHTML = `
+                    <div class="bg-white/20 p-1 rounded-full shrink-0">
+                        <i data-lucide="${type === 'error' ? 'alert-circle' : type === 'success' ? 'check' : 'info'}" class="w-5 h-5"></i>
+                    </div>
+                    <div class="flex-1">
+                        <p class="font-bold text-sm">${type === 'error' ? 'Error' : type === 'success' ? 'Éxito' : 'Info'}</p>
+                        <p class="text-sm text-white/90 leading-tight">${message}</p>
+                    </div>
+                `;
+                
+                toast.onclick = () => removeToast();
+                
+                container.appendChild(toast);
+                if(window.lucide) window.lucide.createIcons();
+
+                // Trigger reflow para animación
+                requestAnimationFrame(() => {
+                    toast.classList.remove('toast-enter');
+                    toast.classList.add('toast-enter-active');
+                });
+
+                const removeToast = () => {
+                    toast.classList.remove('toast-enter-active');
+                    toast.classList.add('toast-exit-active');
+                    setTimeout(() => toast.remove(), 300);
+                };
+
+                setTimeout(removeToast, 4000);
+            }
+        };
+
+        // Inicialización
+        document.addEventListener('DOMContentLoaded', () => {
+            // Aseguramos que App esté disponible antes de ejecutar
+            if(window.App) {
+                App.init();
+            } else {
+                console.error("Critical: App object failed to initialize.");
+            }
+        });
+    </script>
+</body>
+</html>
